@@ -161,7 +161,6 @@ class MainActivity : ComponentActivity() {
                                     DropNoteServer.stop()
                                 }
                             } else {
-                                running = true
                                 scope.launch {
                                     val ip = withContext(Dispatchers.IO) { getLocalIpAddress() }
                                     val url = "http://$ip:8080"
@@ -173,6 +172,7 @@ class MainActivity : ComponentActivity() {
                                     serverUrl = url
                                     qrBitmap = qr
                                     qrExpanded = true
+                                    running = true
                                 }
                             }
                         },
