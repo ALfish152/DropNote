@@ -1,11 +1,15 @@
 package com.example.dropnote
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.view.WindowManager
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -52,6 +56,9 @@ import com.google.zxing.qrcode.QRCodeWriter
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -59,6 +66,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
+            val scope = rememberCoroutineScope()
             var running by remember { mutableStateOf(DropNoteServer.isRunning()) }
             var darkTheme by remember { mutableStateOf(false) }
             var keepAwake by remember { mutableStateOf(true) }
@@ -145,20 +153,28 @@ class MainActivity : ComponentActivity() {
                         onToggleQrExpanded = { qrExpanded = !qrExpanded },
                         onToggleServer = {
                             if (running) {
-                                DropNoteServer.stop()
+                                running = false
                                 qrBitmap = null
                                 serverUrl = ""
                                 localIp = "Offline"
+                                scope.launch(Dispatchers.IO) {
+                                    DropNoteServer.stop()
+                                }
                             } else {
-                                val ip = getLocalIpAddress()
-                                DropNoteServer.start(this@MainActivity, ip)
-                                val url = "http://$ip:8080"
-                                localIp = ip
-                                serverUrl = url
-                                qrBitmap = generateQrCode(url, 640)
-                                qrExpanded = true
+                                running = true
+                                scope.launch {
+                                    val ip = withContext(Dispatchers.IO) { getLocalIpAddress() }
+                                    val url = "http://$ip:8080"
+                                    withContext(Dispatchers.IO) {
+                                        DropNoteServer.start(this@MainActivity, ip)
+                                    }
+                                    val qr = withContext(Dispatchers.Default) { generateQrCode(url, 320) }
+                                    localIp = ip
+                                    serverUrl = url
+                                    qrBitmap = qr
+                                    qrExpanded = true
+                                }
                             }
-                            running = !running
                         },
                         onClearAllNotes = {
                             NoteStorage.clearAll()
@@ -480,6 +496,38 @@ fun EmbeddedDropNoteBoard(
                         }
                         onOpenFileChooser(filePathCallback, intent)
                         return true
+                    }
+                }
+
+                setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                    try {
+                        val request = DownloadManager.Request(Uri.parse(url)).apply {
+                            setMimeType(mimeType)
+                            addRequestHeader("User-Agent", userAgent)
+                            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                            setTitle(fileName)
+                            setDescription("Downloading DropNote attachment...")
+                            setNotificationVisibility(
+                                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                            )
+                            setDestinationInExternalPublicDir(
+                                Environment.DIRECTORY_DOWNLOADS,
+                                fileName
+                            )
+                        }
+                        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        dm.enqueue(request)
+                        Toast.makeText(
+                            context,
+                            "Downloading attachment...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            context,
+                            "Download failed: ${e.message}",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
 
